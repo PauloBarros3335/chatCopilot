@@ -28,6 +28,9 @@ function detectBrand(number) {
   // American Express: 34 or 37
   if (/^3[47]/.test(num)) return "American Express";
 
+  // Diners Club: 300-305, 36, 38-39 (ex.: 30569309025904)
+  if (/^(30[0-5]|36|38|39)/.test(num)) return "Diners Club";
+
   // Hipercard: geralmente começa com 6062
   if (/^6062/.test(num)) return "Hipercard";
 
@@ -90,13 +93,86 @@ function detectBrand(number) {
 function detectBrandFromText(text) {
   const t = text || "";
 
-  // procurar sequências de 13-19 dígitos possivelmente separadas por espaços, hífens ou pontos
-  const match = t.match(/(?:\d[\s\-.]*){13,19}/);
+  // Correções comuns do OCR (aplicadas somente nas sequências numéricas):
+  function correctOcrDigits(s) {
+    // Mapeamento das trocas comuns
+    return s.replace(/[OIlSBZoz]/g, (c) => {
+      switch (c) {
+        case "O":
+        case "o":
+          return "0";
+        case "I":
+        case "l":
+        case "L":
+          return "1";
+        case "S":
+        case "s":
+          return "5";
+        case "B":
+          return "8";
+        case "Z":
+        case "z":
+          return "2";
+        default:
+          return c;
+      }
+    });
+  }
+
+  // procurar sequências de 13-19 dígitos (ou caracteres que parecem dígitos) possivelmente separadas por espaços, hífens ou pontos
+  const match = t.match(/((?:[0-9OIlSBZoz][\s\-.]*){13,19})/i);
   if (!match) {
-    // Se não há número completo, tentar inferir bandeiras a partir do texto (nomes ou prefixos listados)
+    // Se não há número completo, tentar montar número a partir de blocos numéricos detectados
     const candidates = new Set();
     const lower = t.toLowerCase();
 
+    // tentativa avançada: montar número a partir de blocos numéricos (incluindo caracteres trocados)
+    const rawGroups = t.match(/[0-9OIlSBZoz]{2,6}/gi) || [];
+    const groups = rawGroups.map((g) => correctOcrDigits(g).replace(/\D/g, ""));
+
+    // Primeiro: procurar candidatos que passam no Luhn (alta confiança)
+    const prefixOnly = []; // armazena {brand, number} para candidatos só por prefixo
+    for (let i = 0; i < groups.length; i++) {
+      let cand = "";
+      for (let j = i; j < Math.min(groups.length, i + 8); j++) {
+        cand += groups[j];
+        if (cand.length >= 13 && cand.length <= 19) {
+          if (luhnCheck(cand)) {
+            return {
+              brand: detectBrand(cand),
+              number: cand,
+              luhn: true,
+              confidence: "high",
+              source: "assembled-luhn",
+              rawText: text,
+            };
+          }
+          const b = detectBrand(cand);
+          if (b !== "Unknown") {
+            prefixOnly.push({ brand: b, number: cand });
+          }
+        }
+        if (cand.length > 19) break;
+      }
+    }
+
+    // Se encontrou apenas candidatos por prefixo, retorna com confiança baixa (não inclui número)
+    if (prefixOnly.length > 0) {
+      const brands = Array.from(new Set(prefixOnly.map((p) => p.brand)));
+      const nums = prefixOnly.map((p) => p.number);
+      return {
+        brand: brands.length === 1 ? brands[0] : "Multiple",
+        candidates: brands,
+        candidateNumbers: nums,
+        number: null,
+        luhn: false,
+        confidence: "low",
+        source: "prefix-only",
+        rawText: text,
+      };
+    }
+
+    // Se não montar um número, inferir bandeiras a partir do texto (nomes ou prefixos listados)
     if (lower.includes("visa")) candidates.add("Visa");
     if (lower.includes("master")) candidates.add("MasterCard");
     if (lower.includes("elo")) candidates.add("Elo");
@@ -132,12 +208,51 @@ function detectBrandFromText(text) {
     };
   }
 
-  // remove quaisquer separadores e mantém apenas dígitos
-  const number = match[0].replace(/\D/g, "");
+  // remove quaisquer separadores e mantém apenas dígitos, aplicando correções de OCR
+  const rawMatch = match[0];
+  const correctedMatch = correctOcrDigits(rawMatch);
+  const number = correctedMatch.replace(/\D/g, "");
+  // se número completo passar no Luhn, aceitamos com alta confiança
+  if (luhnCheck(number)) {
+    return {
+      brand: detectBrand(number),
+      number,
+      luhn: true,
+      confidence: "high",
+      source: "ocr-continuous",
+      rawText: text,
+      correctedMatch,
+    };
+  }
+
+  // se não passar no Luhn, não retornamos o número diretamente — retornamos candidatos por prefixo com baixa confiança
+  const candidates = new Set();
+  const lower = t.toLowerCase();
+  if (lower.includes("visa")) candidates.add("Visa");
+  if (lower.includes("master")) candidates.add("MasterCard");
+  if (lower.includes("elo")) candidates.add("Elo");
+  if (lower.includes("american")) candidates.add("American Express");
+  if (lower.includes("discover")) candidates.add("Discover");
+  if (lower.includes("hiper") || lower.includes("hipercard"))
+    candidates.add("Hipercard");
+  if (lower.includes("maestro")) candidates.add("Maestro");
+  // incluir a marca detectada pelo prefixo do número extraído
+  const b = detectBrand(number);
+  if (b !== "Unknown") candidates.add(b);
+
+  const arr = Array.from(candidates);
+  if (arr.length === 0) {
+    return { brand: "Unknown", number: null, luhn: false, rawText: text };
+  }
+
   return {
-    brand: detectBrand(number),
-    number,
-    luhn: luhnCheck(number),
+    brand: arr.length === 1 ? arr[0] : "Multiple",
+    candidates: arr,
+    candidateNumbers: [number],
+    number: null,
+    luhn: false,
+    confidence: "low",
+    source: "ocr-continuous",
     rawText: text,
   };
 }
@@ -206,7 +321,7 @@ async function detectBrandFromImage(imagePath) {
 // Função de exemplo para testes rápidos
 async function runExamples() {
   const samples = [
-    "3583 1360 3596 0088", // Visa
+    "6062 8209 2714 4470", // Visa
     // "5500 0000 0000 0004", // MasterCard
     // "378282246310005", // American Express
     // "6011 0000 0000 0004", // Discover

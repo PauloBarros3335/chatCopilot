@@ -38,7 +38,7 @@ npm install tesseract.js
 node src/index.js assets/base.png
 ```
 
-Se `tesseract.js` não estiver instalado, a função de OCR retorna instrução de instalação.
+Se `tesseract.js` não estiver instalado, a função de OCR retorna instrução de instalação. Para instalar: `npm install tesseract.js`.
 
 ## Scripts úteis
 
