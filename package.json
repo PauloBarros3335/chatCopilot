@@ -1,0 +1,26 @@
+{
+  "name": "credit-card-brand-detector",
+  "version": "1.0.0",
+  "description": "Detecta a bandeira de cartões de crédito a partir do número",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "example": "node src/index.js --example",
+    "test": "jest --coverage",
+    "lint": "eslint . --ext .js"
+  },
+  "keywords": [
+    "credit-card",
+    "bandeira",
+    "detector"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "eslint": "^9.39.2",
+    "jest": "^30.2.0"
+  },
+  "dependencies": {
+    "tesseract.js": "^7.0.0"
+  }
+}
